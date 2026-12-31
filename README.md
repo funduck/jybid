@@ -171,6 +171,24 @@ compilePatchOps(object, patch)
 ```
 So you can have documents with easier to understand JSON-Patch operations and compile them when needed.
 
+## Moving and copying selected values
+
+In an `$inherit` patch, both `from` and `path` can contain selectors.
+For example, given `{items: [{id: 1, value: 0}, {id: 2}], saved: []}`, these
+operations copy the first item's value and then move the updated item into `saved`.
+
+```js
+[
+    {op: 'copy', from: '/items/[id=1]/value', path: '/items/[id=2]/value'},
+    {op: 'move', from: '/items/[id=2]', path: '/saved/-'}
+]
+```
+
+Both pointers are resolved against the document just before the operation.
+The source must exist and each selector must match exactly one element.
+The destination can be a new property or an array append. If `path` is omitted,
+`to` is accepted as an alias and compiled to the standard JSON Patch `path`.
+
 Note that inside selectors quotation is used:
 * `\"` is `"`
 * `\\` is `\`
