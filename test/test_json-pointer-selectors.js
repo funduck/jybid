@@ -224,6 +224,77 @@ describe('Json pointer selectors', function () {
         if (ok) done(); else done(new Error('some tests failed'));
     });
 
+    it('compiles selectors in both move pointers without changing the input', () => {
+        const source = {groups: [{id: 1, items: [{id: 3}]}, {id: 2, items: []}]};
+        const op = Object.freeze({
+            op: 'move', from: '/groups/[id=1]/items/[id=3]', path: '/groups/[id=2]/items/-'
+        });
+        assert.deepStrictEqual(jps.compileJsonPatch(source, [op]), [{
+            op: 'move', from: '/groups/0/items/0', path: '/groups/1/items/-'
+        }]);
+    });
+
+    it('accepts to as a destination alias and gives an explicit path precedence', () => {
+        const source = {items: [{id: 1}, {id: 2}]};
+        const op = {op: 'move', from: '/items/[id=2]', to: '/items/[id=1]'};
+        assert.deepStrictEqual(jps.compileJsonPatch(source, [op]), [
+            {op: 'move', from: '/items/1', path: '/items/0'}
+        ]);
+        assert.deepStrictEqual(jps.compileJsonPatch(source, [{...op, path: '/saved'}]), [
+            {op: 'move', from: '/items/1', path: '/saved'}
+        ]);
+    });
+
+    it('copies existing falsy values to new properties', () => {
+        for (const value of [false, 0, '', null]) {
+            const source = {items: [{id: 1, value}, {id: 2}]};
+            const op = {op: 'copy', from: '/items/[id=1]/value', to: '/items/[id=2]/saved'};
+            assert.deepStrictEqual(jps.compileJsonPatch(source, [op]), [
+                {op: 'copy', from: '/items/0/value', path: '/items/1/saved'}
+            ]);
+        }
+    });
+
+    it('requires one existing source even when the destination can be new', () => {
+        const source = {items: [{id: 1}, {id: 1}]};
+        for (const op of ['move', 'copy']) {
+            for (const from of ['/items/0/missing', '/items/[id=2]', '/items/[id=1]']) {
+                assert.throws(() => jps.compileJsonPatch(source, [{op, from, path: '/new'}]),
+                    /no matches|multiple matches/);
+            }
+        }
+    });
+
+    it('distinguishes null values from missing pointers', () => {
+        const source = {items: [0, null, {id: 1}]};
+        assert.deepStrictEqual(jps.compileJsonPatch(source, [
+            {op: 'copy', from: '/items/[=null]', path: '/items/[id=1]/saved'},
+            {op: 'test', path: '', value: source}
+        ]), [
+            {op: 'copy', from: '/items/1', path: '/items/2/saved'},
+            {op: 'test', path: '', value: source}
+        ]);
+    });
+
+    it('keeps literal object keys while resolving nested array selectors', () => {
+        const source = {items: {'[id=1]': [{key: 7}]}};
+        const op = {op: 'copy', from: '/items/[id=1]/[key=7]', path: '/saved'};
+        assert.deepStrictEqual(jps.compileJsonPatch(source, [op]), [
+            {op: 'copy', from: '/items/[id=1]/0', path: '/saved'}
+        ]);
+        assert.throws(() => jps.compileJsonPatch({items: {}}, [op]), /no matches/);
+    });
+
+    it('rejects missing move and copy pointers', () => {
+        for (const op of ['move', 'copy']) {
+            assert.throws(() => jps.compileJsonPatch({}, [{op, path: '/new'}]), /from/);
+            assert.throws(() => jps.compileJsonPatch({}, [{op, from: '/old'}]), /path/);
+            assert.throws(() => jps.compileJsonPatch({}, [
+                {op, from: '/absent/[id=1]', path: '/new'}
+            ]), /no matches/);
+        }
+    });
+
     it('compileJsonPatch', () => {
         const cpo = jps.compileJsonPatch({arr: [1,'2',{c:3},{d:'4'},{d:'5'},{"1 2 ":6},{r:[7,8]}]}, [{
             op: 'remove', path: '/arr/[=1]'     },{

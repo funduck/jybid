@@ -4,6 +4,21 @@ const assert = require('assert');
 const jybid = require('../index');
 
 const cases = {
+    'copy and move selected values during inheritance': {
+        op: 'bundle',
+        prepare: {
+            '.tmp/a.json': {items: [{id: 1, value: 0}, {id: 2}], saved: []},
+            '.tmp/b.json': {$inherit: {
+                source: {$ref: './a.json'},
+                with: [
+                    {op: 'copy', from: '/items/[id=1]/value', path: '/items/[id=2]/value'},
+                    {op: 'move', from: '/items/[id=2]', to: '/saved/-'}
+                ]
+            }}
+        },
+        arguments: ['.tmp/b.json', {inherit: true}],
+        result: {items: [{id: 1, value: 0}], saved: [{id: 2, value: 0}]}
+    },
     'patch without $ref\'s': {
         op: 'bundle',
         prepare: {

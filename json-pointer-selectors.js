@@ -191,9 +191,10 @@ const objectMatchesSelector = (obj, selector) => {
     let c;
     for (let i = 0; i < selector.length; i++) {
         c = selector[i];
-        if (c.key != null && c.value != null && obj[c.key] !== c.value ||
+        if (c.key != null && obj == null ||
+            c.key != null && c.value != null && obj[c.key] !== c.value ||
             c.key != null && c.value == null && obj[c.key] == undefined ||
-            c.key == null && c.value != null && obj !== c.value
+            c.key == null && c.value !== undefined && obj !== c.value
         ) {
             return false;
         }
@@ -201,59 +202,45 @@ const objectMatchesSelector = (obj, selector) => {
     return true;
 };
 
-const compileOperation = (source, op) => {
-    const re = parseJsonPointer(op.path);
-
+const compilePointer = (source, path, allowNewLeaf = false) => {
+    const re = parseJsonPointer(path);
     if (re.selector) {
         const arr = JsonPointer.get(source, re.prefix);
-
-        // if object is not array check deeper
-        if (!Array.isArray(arr)) {
-            // if there is something to check deeper
-            if (arr[re.infix] != undefined && re.suffix != '') {
-                // relative pathes
-                op = compileOperation(arr[re.infix], Object.assign({}, op, {path: re.suffix}));
-                // relative pathes back to absolute
-                op.path = re.prefix + re.infix + op.path;
+        if (Array.isArray(arr)) {
+            let match = -1;
+            for (let i = 0; i < arr.length; i++) {
+                if (!objectMatchesSelector(arr[i], re.selector)) continue;
+                if (match !== -1) {
+                    throw new Error(`path ${path} compiles to selector that has multiple matches, it is forbidden`);
+                }
+                match = i;
             }
-            return op;
+            if (match === -1) {
+                throw new Error(`path ${path} compiles to selector that has no matches`);
+            }
+            return re.prefix + '/' + match + compilePointer(arr[match], re.suffix, allowNewLeaf);
         }
-
-        // if found array check conditions
-        let found;
-        for (let j = 0; j < arr.length; j++) {
-            if (objectMatchesSelector(arr[j], re.selector)) {
-                if (found) {
-//console.error(re.selector)
-//console.error('first match:', found)
-//console.error('new match:', j, arr[j])
-                    throw new Error(`path ${op.path} compiles to selector that has multiple matches, it is forbidden`);
-                }
-                const tmp = Object.assign({}, op, {path: re.suffix});
-                if (compileOperation(arr[j], tmp)) {
-                    // changing path to JSON-Pointer with number
-                    found = Object.assign({}, op, {path: re.prefix + '/' + j + re.suffix});
-                }
+        // Outside an array, a selector-shaped key is a literal object member.
+        if (re.suffix) {
+            const prefix = re.prefix + re.infix;
+            const child = JsonPointer.get(source, prefix);
+            if (child != null) {
+                return prefix + compilePointer(child, re.suffix, allowNewLeaf);
             }
         }
-        if (found) {
-            // checking new pathes deeper
-            return compileOperation(source, found);
+    }
+
+    // A source must exist, even when its value is false, zero, null or ''.
+    if (JsonPointer.get(source, path) !== undefined) {
+        return path;
+    }
+    if (allowNewLeaf) {
+        const parent = JsonPointer.get(source, path.slice(0, path.lastIndexOf('/')));
+        if (parent !== null && typeof parent === 'object') {
+            return path;
         }
-        //return null;
-        throw new Error(`op ${JSON.stringify(op)} compiles to selector that has no matches`);
     }
-
-    // all path exists or "op" is adding a new leaf 
-    if (JsonPointer.get(source, op.path)
-    || (op.op == 'add' || op.op == 'move')
-    && JsonPointer.get(source, op.path.match(/(^.*)\/[^\/]*/)[1])
-    ) {
-        return op;
-    }
-
-    //return null;
-    throw new Error(`op ${JSON.stringify(op)} compiles to selector that has no matches`);
+    throw new Error(`path ${path} compiles to selector that has no matches`);
 };
 
 /**
@@ -266,13 +253,18 @@ const compileJsonPatch = (source, patchOperations) => {
     const res = [];
     for (let i = 0; i < patchOperations.length; i++) {
         const op = patchOperations[i];
-        if (!op.path) {
-            continue;
-        }
-
-        const compiled = compileOperation(source, op);
-        if (compiled) {
-            res.push(compiled);
+        if (op.op === 'move' || op.op === 'copy') {
+            const {from, to, path = to, ...rest} = op;
+            if (typeof from !== 'string' || typeof path !== 'string') {
+                throw new Error(`${op.op} requires both from and path`);
+            }
+            res.push({
+                ...rest,
+                from: compilePointer(source, from),
+                path: compilePointer(source, path, true)
+            });
+        } else if (typeof op.path === 'string') {
+            res.push({...op, path: compilePointer(source, op.path, op.op === 'add')});
         }
     }
     return res;
